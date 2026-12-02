@@ -16,7 +16,11 @@ config({ path: '.env.local' });
 const NOTION_TOKEN = process.env.NOTION_TOKEN || process.env.VITE_NOTION_TOKEN;
 const NOTION_DATABASE_ID = process.env.NOTION_DATABASE_ID || process.env.VITE_NOTION_DATABASE_ID;
 
-if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
+// Writes placeholder posts so `npm run dev` works without Notion access.
+// This used to run at module load and end in process.exit(0), which meant
+// importing this file anywhere without credentials (CI, unit tests) killed the
+// process. It is now only called from the direct-invocation path below.
+function writeFallbackContent() {
   console.log('⚠️ Notion credentials not found. Creating fallback static content...');
   
   // Create fallback content for development
@@ -56,7 +60,6 @@ if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
   ));
   
   console.log('✅ Created fallback static content for development');
-  process.exit(0);
 }
 
 // Dynamic import for Notion client
@@ -412,7 +415,20 @@ async function fetchAllPosts() {
 
 // Run if called directly
 if (import.meta.url === `file://${process.argv[1]}`) {
-  fetchAllPosts();
+  if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
+    writeFallbackContent();
+  } else {
+    fetchAllPosts();
+  }
 }
 
-export { fetchAllPosts };
+// Pure helpers are exported for unit tests; fetchAllPosts is the entry point.
+export {
+  fetchAllPosts,
+  tableToMarkdown,
+  blockToMarkdown,
+  slugifyTitle,
+  getPageSlug,
+  richTextToMarkdown,
+  getPlainText,
+};

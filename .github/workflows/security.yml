@@ -43,6 +43,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Unit tests, including regressions for the three bugs that reached
+      # production: dropped Notion tables, the $1 replacement-string mangling,
+      # and the contact-form email relay.
+      - name: Test
+        run: npm test
+
       # Visibility only: high and moderate findings are reported but do not
       # block, so the gate stays credible instead of being routinely bypassed.
       - name: Report all remaining vulnerabilities (non-blocking)
