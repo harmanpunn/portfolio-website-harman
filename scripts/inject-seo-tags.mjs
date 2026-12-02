@@ -6,6 +6,22 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, '../dist');
 
+// Escape text for interpolation into HTML (attribute values and element text).
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// IMPORTANT: every html.replace() below passes a FUNCTION, never a template
+// string. In a replacement string, `$1`, `$&`, `` $` `` and `$'` are special,
+// so post content containing them gets mangled. A post described as costing
+// "$1.58" turned the literal `$1` into the whole captured <meta> tag, whose
+// `>` closed the attribute early and spilled the rest of the sentence into
+// the page body. A replacement function receives the text verbatim.
+
 /**
  * Inject proper SEO meta tags into generated HTML files
  */
@@ -58,23 +74,23 @@ async function injectSEOTags() {
         // Replace title
         html = html.replace(
           /<title>.*?<\/title>/,
-          `<title>${blogTitle}</title>`
+          () => `<title>${escapeHtml(blogTitle)}</title>`
         );
         
         // Replace meta description
         html = html.replace(
           /<meta name="description" content=".*?"/,
-          `<meta name="description" content="${blogDescription.replace(/"/g, '&quot;')}"`
+          () => `<meta name="description" content="${escapeHtml(blogDescription)}"`
         );
         
         // Replace Open Graph tags
         html = html.replace(
           /<meta property="og:title" content=".*?"/,
-          `<meta property="og:title" content="${blogTitle.replace(/"/g, '&quot;')}"`
+          () => `<meta property="og:title" content="${escapeHtml(blogTitle)}"`
         );
         html = html.replace(
           /<meta property="og:description" content=".*?"/,
-          `<meta property="og:description" content="${blogDescription.replace(/"/g, '&quot;')}"`
+          () => `<meta property="og:description" content="${escapeHtml(blogDescription)}"`
         );
         html = html.replace(
           /<meta property="og:type" content=".*?"/,
@@ -82,11 +98,11 @@ async function injectSEOTags() {
         );
         html = html.replace(
           /<meta property="og:url" content=".*?"/,
-          `<meta property="og:url" content="${blogUrl}"`
+          () => `<meta property="og:url" content="${escapeHtml(blogUrl)}"`
         );
         html = html.replace(
           /<meta property="og:image" content=".*?"/,
-          `<meta property="og:image" content="${blogImage}"`
+          () => `<meta property="og:image" content="${escapeHtml(blogImage)}"`
         );
         
         // Add article-specific Open Graph tags
@@ -95,35 +111,35 @@ async function injectSEOTags() {
     <meta property="article:modified_time" content="${post.last_edited_time}" />
     <meta property="article:author" content="Harmanpreet Singh" />
     <meta property="article:section" content="Technology" />
-    ${post.tags.map(tag => `<meta property="article:tag" content="${tag}" />`).join('\n    ')}`;
+    ${post.tags.map(tag => `<meta property="article:tag" content="${escapeHtml(tag)}" />`).join('\n    ')}`;
         
         // Insert article meta tags after existing og:image tag
         html = html.replace(
-          /(<meta property="og:image"[^>]*>)/,
-          `$1${articleMetaTags}`
+          /<meta property="og:image"[^>]*>/,
+          (match) => `${match}${articleMetaTags}`
         );
         
         // Add canonical URL
         const canonicalTag = `<link rel="canonical" href="${blogUrl}" />`;
         html = html.replace(
-          /(<meta property="og:image:height"[^>]*>)/,
-          `$1\n    \n    ${canonicalTag}`
+          /<meta property="og:image:height"[^>]*>/,
+          (match) => `${match}\n    \n    ${canonicalTag}`
         );
         
         // Update Twitter meta tags
         html = html.replace(
           /<meta name="twitter:image" content=".*?"/,
-          `<meta name="twitter:image" content="${blogImage}"`
+          () => `<meta name="twitter:image" content="${escapeHtml(blogImage)}"`
         );
         
         // Add Twitter-specific meta tags for articles
         const twitterMetaTags = `
-    <meta name="twitter:title" content="${blogTitle.replace(/"/g, '&quot;')}" />
-    <meta name="twitter:description" content="${blogDescription.replace(/"/g, '&quot;')}" />`;
+    <meta name="twitter:title" content="${escapeHtml(blogTitle)}" />
+    <meta name="twitter:description" content="${escapeHtml(blogDescription)}" />`;
         
         html = html.replace(
-          /(<meta name="twitter:image"[^>]*>)/,
-          `$1${twitterMetaTags}`
+          /<meta name="twitter:image"[^>]*>/,
+          (match) => `${match}${twitterMetaTags}`
         );
         
         // Replace or add JSON-LD structured data for the article
@@ -134,7 +150,7 @@ ${JSON.stringify(articleJsonLd, null, 2)}
         // Find and replace the existing JSON-LD script
         html = html.replace(
           /<script type="application\/ld\+json">[\s\S]*?<\/script>/,
-          jsonLdScript
+          () => jsonLdScript
         );
         
         // Write updated HTML
