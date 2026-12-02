@@ -143,7 +143,7 @@ const Hero = () => {
           >
             Data Scientist <span className="text-foreground/40">&amp;</span> AI Engineer.
             <span className="block mt-1 text-foreground/55 text-base md:text-lg">
-              San Francisco Bay Area · currently at INVIDI.
+              San Francisco Bay Area · currently at ZS.
             </span>
           </motion.p>
 

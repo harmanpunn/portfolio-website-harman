@@ -15,11 +15,22 @@ type Experience = {
 
 const experiences: Experience[] = [
   {
+    id: 6,
+    title: 'Senior Data Scientist',
+    company: 'ZS',
+    location: 'San Francisco Bay Area',
+    period: 'February 2026 — Present',
+    year: '2026',
+    description:
+      "Building AI-driven clinical document generation for pharmaceutical R&D, spanning LLM and RAG-based authoring, document intelligence, and multi-agent design. Developing evaluation approaches covering grounding, factual consistency, completeness, latency, and cost. Building semantic retrieval that turns unstructured documents into structured, machine-readable components with a pointer back to the source on every mapped claim.",
+    skills: ['LLMs', 'Multi-Agent Systems', 'RAG', 'Semantic Search', 'Evaluation', 'AWS Bedrock', 'Python'],
+  },
+  {
     id: 1,
     title: 'Data Science & ML',
     company: 'INVIDI Technologies',
     location: 'Princeton, NJ',
-    period: 'June 2024 — Present',
+    period: 'June 2024 — February 2026',
     year: '2024',
     description:
       "Leading data science initiatives focused on forecasting, optimization, and MLOps. Built MLOps pipeline using AWS SageMaker and API Gateway to deploy ML models as scalable, serverless endpoints. Currently building AI-powered semantic search systems for video content discovery and matching.",
