@@ -212,13 +212,36 @@ const BlogPost = () => {
             <ReactMarkdown 
               remarkPlugins={[remarkGfm]}
               components={{
-                img: ({ src, alt }) => (
-                  <ClickableImage
-                    src={src || ''}
-                    alt={alt || ''}
-                    className="rounded-lg"
-                  />
-                ),
+                img: ({ src, alt }) => {
+                  const url = src || '';
+
+                  // The Notion fetcher emits videos with markdown image syntax
+                  // (markdown has no video primitive, and we render without
+                  // rehype-raw so inline HTML is not an option). Detect them by
+                  // extension and render a looping, muted sprite. pixelated
+                  // keeps the pixel-art sprites crisp instead of smeared.
+                  if (/\.(webm|mp4|mov)$/i.test(url)) {
+                    return (
+                      <video
+                        src={url}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        aria-label={alt || undefined}
+                        className="rounded-lg mx-auto max-w-full [image-rendering:pixelated]"
+                      />
+                    );
+                  }
+
+                  return (
+                    <ClickableImage
+                      src={url}
+                      alt={alt || ''}
+                      className="rounded-lg"
+                    />
+                  );
+                },
               }}
             >
               {post.content}

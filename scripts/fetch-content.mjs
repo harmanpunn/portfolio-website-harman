@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Build-time content fetcher for SSG
-import { writeFileSync, mkdirSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { config } from 'dotenv';
@@ -93,6 +93,92 @@ function richTextToMarkdown(richText) {
   }).join('');
 }
 
+// Notion serves uploaded files from S3 behind signed URLs that expire in about
+// 24 hours. Baking one into the static build means the media 404s the next day,
+// so every Notion-hosted file is downloaded into public/blog-media/<slug>/ at
+// build time and rewritten to a site-relative path. External URLs are already
+// stable and pass through untouched.
+const MEDIA_ROOT = './public/blog-media';
+
+function slugifyTitle(title) {
+  return title.toLowerCase()
+              .replace(/[^a-z0-9\s-]/g, '')
+              .replace(/\s+/g, '-')
+              .trim();
+}
+
+// Single source of truth for a page's slug, so the media folder and the post
+// URL can never drift apart.
+function getPageSlug(page) {
+  const title = getPlainText(page.properties.Title?.title || []) || 'Untitled';
+  return slugifyTitle(title) || page.id;
+}
+
+async function localizeMedia(block, slug) {
+  const data = block[block.type] || {};
+
+  const externalUrl = data.external?.url;
+  if (externalUrl) return externalUrl;
+
+  const signedUrl = data.file?.url;
+  if (!signedUrl) return '';
+
+  const fileName = signedUrl.split('?')[0].split('/').pop();
+  if (!fileName) return signedUrl;
+
+  const dir = `${MEDIA_ROOT}/${slug}`;
+  const destPath = `${dir}/${fileName}`;
+  const publicPath = `/blog-media/${slug}/${fileName}`;
+
+  // Same file referenced twice in one post: only fetch it once.
+  if (existsSync(destPath)) return publicPath;
+
+  try {
+    const response = await fetch(signedUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(destPath, Buffer.from(await response.arrayBuffer()));
+    console.log(`   \u2b07 ${publicPath}`);
+    return publicPath;
+  } catch (error) {
+    // Fall back to the signed URL: a post with media that expires tomorrow
+    // still beats a post with the block silently missing.
+    console.error(`   \u26a0 media download failed for ${fileName}: ${error.message}`);
+    return signedUrl;
+  }
+}
+
+// A Notion table's text lives in table_row.cells, NOT in child blocks, so the
+// generic child-block recursion cannot reach it. Render the whole table here.
+function tableToMarkdown(tableBlock, rowBlocks) {
+  const rows = rowBlocks
+    .filter(row => row.type === 'table_row')
+    .map(row => (row.table_row.cells || []).map(cell =>
+      richTextToMarkdown(cell).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
+    ));
+
+  if (rows.length === 0) return '';
+
+  const width = tableBlock.table?.table_width || rows[0].length;
+  const pad = (cells) => {
+    const padded = cells.slice(0, width);
+    while (padded.length < width) padded.push('');
+    return padded;
+  };
+
+  // GFM requires a header row. When Notion says there isn't one, emit an empty
+  // header so the table still renders as a table instead of as raw pipes.
+  const hasHeader = tableBlock.table?.has_column_header === true;
+  const header = hasHeader ? pad(rows[0]) : Array(width).fill('');
+  const body = (hasHeader ? rows.slice(1) : rows).map(pad);
+
+  return [
+    `| ${header.join(' | ')} |`,
+    `| ${Array(width).fill('---').join(' | ')} |`,
+    ...body.map(row => `| ${row.join(' | ')} |`),
+  ].join('\n') + '\n\n';
+}
+
 function blockToMarkdown(block, depth = 0) {
   const { type } = block;
   const indent = '  '.repeat(depth);
@@ -121,16 +207,19 @@ function blockToMarkdown(block, depth = 0) {
       return `> ${richTextToMarkdown(block.quote.rich_text)}\n\n`;
     case 'divider':
       return '---\n\n';
-    case 'image':
-      const imageUrl = block.image.external?.url || block.image.file?.url;
-      const caption = richTextToMarkdown(block.image.caption || []);
-      return `![${caption}](${imageUrl})\n\n`;
+    // 'image' and 'video' need an await to localize their URL, so they are
+    // handled in blockToMarkdownWithChildren before this switch runs.
+    // 'column_list'/'column' carry no text of their own; their children are
+    // picked up by the recursion, which flattens columns into normal flow.
+    case 'column_list':
+    case 'column':
+      return '';
     default:
       return '';
   }
 }
 
-async function getPageContent(notion, pageId) {
+async function getPageContent(notion, pageId, slug) {
   const response = await notion.blocks.children.list({
     block_id: pageId,
     page_size: 100,
@@ -138,13 +227,37 @@ async function getPageContent(notion, pageId) {
 
   let content = '';
   for (const block of response.results) {
-    content += await blockToMarkdownWithChildren(notion, block);
+    content += await blockToMarkdownWithChildren(notion, block, slug);
   }
 
   return content;
 }
 
-async function blockToMarkdownWithChildren(notion, block, depth = 0) {
+async function blockToMarkdownWithChildren(notion, block, slug, depth = 0) {
+  // Tables own their rows' text, so render the table as a unit and skip the
+  // generic child recursion below (which would yield nothing for table_row).
+  if (block.type === 'table') {
+    try {
+      const rowsResponse = await notion.blocks.children.list({
+        block_id: block.id,
+        page_size: 100,
+      });
+      return tableToMarkdown(block, rowsResponse.results);
+    } catch (error) {
+      console.error('Error fetching table rows:', error);
+      return '';
+    }
+  }
+
+  // Media needs an await to download, which the sync switch cannot do.
+  // Videos are emitted with image syntax; BlogPost.tsx renders a <video> when
+  // the src has a video extension.
+  if (block.type === 'image' || block.type === 'video') {
+    const url = await localizeMedia(block, slug);
+    const caption = richTextToMarkdown(block[block.type]?.caption || []);
+    return url ? `![${caption}](${url})\n\n` : '';
+  }
+
   let content = blockToMarkdown(block, depth);
   
   if (block.has_children) {
@@ -155,7 +268,7 @@ async function blockToMarkdownWithChildren(notion, block, depth = 0) {
       });
       
       for (const childBlock of childrenResponse.results) {
-        content += await blockToMarkdownWithChildren(notion, childBlock, depth + 1);
+        content += await blockToMarkdownWithChildren(notion, childBlock, slug, depth + 1);
       }
     } catch (error) {
       console.error('Error fetching child blocks:', error);
@@ -191,10 +304,7 @@ function formatPost(page, content) {
   };
   
   const title = getPropertyValue('Title', 'title') || 'Untitled';
-  const slug = title.toLowerCase()
-                   .replace(/[^a-z0-9\s-]/g, '')
-                   .replace(/\s+/g, '-')
-                   .trim() || page.id;
+  const slug = getPageSlug(page);
                    
   const excerpt = getPropertyValue('Description', 'rich_text') || 
                   content.substring(0, 200) + '...';
@@ -235,17 +345,27 @@ async function fetchAllPosts() {
 
     console.log(`📄 Found ${response.results.length} posts`);
 
-    const allPosts = await Promise.all(
-      response.results.map(async (page) => {
-        console.log(`⏳ Processing: ${page.properties.Title?.title?.[0]?.plain_text || 'Untitled'}`);
-        const content = await getPageContent(notion, page.id);
+    // Gate on the Notion properties BEFORE fetching any content. Converting a
+    // draft would download its media into public/, publishing unreleased
+    // imagery at a guessable URL even though the post itself stays hidden.
+    const publishablePages = response.results.filter(page => {
+      const status = page.properties.Status?.select?.name;
+      const isPublic = page.properties.Public?.checkbox === true;
+      return status === 'Published' && isPublic;
+    });
+
+    const skipped = response.results.length - publishablePages.length;
+    if (skipped > 0) {
+      console.log(`⏭️  Skipping ${skipped} post(s) not marked Published + Public`);
+    }
+
+    const publishedPosts = await Promise.all(
+      publishablePages.map(async (page) => {
+        console.log(`⏳ Processing: ${getPlainText(page.properties.Title?.title || []) || 'Untitled'}`);
+        const slug = getPageSlug(page);
+        const content = await getPageContent(notion, page.id, slug);
         return formatPost(page, content);
       })
-    );
-
-    // Filter for published and public posts
-    const publishedPosts = allPosts.filter(post => 
-      post.status === 'Published' && post.isPublic === true
     );
 
     console.log(`✅ Processed ${publishedPosts.length} published posts`);
