@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to the same branch makes the previous run irrelevant, so cancel it
+# rather than paying for both.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Types, lint and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Non-blocking: eslint could not run at all until typescript-eslint was
+      # bumped, which hid 26 pre-existing errors (mostly no-explicit-any).
+      # Blocking on that backlog would leave CI permanently red and devalue
+      # every gate beside it. Make this blocking once the backlog is cleared.
+      - name: Lint (non-blocking until the existing backlog is cleared)
+        run: npm run lint
+        continue-on-error: true
+
+      - name: Test
+        run: npm test
+
+  security:
+    name: Dependency and secret checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+
+      # HARD GATE, mirroring the audit:ci step inside the build command so a
+      # critical vulnerability fails here and in the Vercel build alike.
+      # --omit=dev because devDependencies do not reach visitors.
+      - name: Block on critical production vulnerabilities
+        run: npm run audit:ci
+
+      - name: Ensure no env files are tracked
+        run: |
+          if git ls-files | grep -E '^\.env(\.|$)'; then
+            echo "::error::An .env file is tracked in git"
+            exit 1
+          fi
+          echo "No .env files tracked."
+
+      - name: Report all remaining vulnerabilities (non-blocking)
+        if: always()
+        run: npm audit || true
+
+  dependency-review:
+    name: Review dependencies added in this PR
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      # Flags a newly introduced vulnerable dependency in the diff, which
+      # npm audit alone would not attribute to this change.
+      #
+      # fail-on-scopes is narrowed to runtime so this agrees with the
+      # audit:ci gate, which uses --omit=dev because devDependencies never
+      # reach visitors. Without it this job blocks on dev tooling: vitest
+      # <=4.1.10 and tinypool <=2.1.1 both carry critical advisories, and the
+      # only fix is vitest@5, which requires vite ^6/^7/^8 while this project
+      # is on vite 5.4.21. No vitest version is both advisory-free and
+      # Vite-5 compatible, so there is nothing to pin to.
+      #
+      # Those two advisories are not reachable as we use vitest: they need the
+      # Vitest UI server listening or the browser-mode mocker, and `vitest
+      # run` starts neither. They remain real for anyone running `vitest --ui`
+      # locally. The non-blocking `npm audit` step in the security job still
+      # reports them. Revisit when Vite is upgraded past 5.
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: critical
+          fail-on-scopes: runtime
+
+  build:
+    name: Build and verify output
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+
+      # No Notion credentials here on purpose: fetch-content falls back to
+      # sample posts written into public/static-data, so the whole SSG
+      # pipeline is exercised without putting the Notion token in CI.
+      - name: Build
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          set -e
+          test -s dist/index.html
+          test -s dist/sitemap.xml
+          test -d dist/blog
+          echo "Blog routes prerendered: $(find dist/blog -name index.html | wc -l)"
+          test "$(find dist/blog -name index.html | wc -l)" -ge 2
+          grep -q "<url>" dist/sitemap.xml
+
+          # REGRESSION GUARD. The SSG hash setter used to run after the module
+          # bundle, so the bundle fetched
+          # /static-loader-data-manifest-undefined.json, 404'd, and hydrated
+          # with empty loader data (React #418/#423). Neither the emitted files
+          # nor the HTML may ever reference an undefined manifest again.
+          if find dist -name '*manifest-undefined*' | grep -q .; then
+            echo "::error::dist contains a manifest-undefined artifact"
+            exit 1
+          fi
+          if grep -rq "manifest-undefined" dist --include='*.html'; then
+            echo "::error::HTML references an undefined SSG manifest"
+            exit 1
+          fi
+          test -s dist/manifestInfo.json
+          echo "Build output verified."

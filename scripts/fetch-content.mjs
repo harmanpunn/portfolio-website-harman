@@ -16,47 +16,72 @@ config({ path: '.env.local' });
 const NOTION_TOKEN = process.env.NOTION_TOKEN || process.env.VITE_NOTION_TOKEN;
 const NOTION_DATABASE_ID = process.env.NOTION_DATABASE_ID || process.env.VITE_NOTION_DATABASE_ID;
 
-if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
-  console.log('⚠️ Notion credentials not found. Creating fallback static content...');
-  
-  // Create fallback content for development
+// Writes placeholder posts so `npm run dev` works without Notion access.
+// This used to run at module load and end in process.exit(0), which meant
+// importing this file anywhere without credentials (CI, unit tests) killed the
+// process. It is now only called from the direct-invocation path below.
+function writeFallbackContent() {
+  console.log('\u26a0\ufe0f Notion credentials not found. Creating fallback static content...');
+
+  // Fixed timestamp, never new Date(): routes.tsx bakes loader data into the
+  // prerendered HTML, and a value that changes between runs shows up as a
+  // React #418 hydration mismatch.
+  const FALLBACK_TIME = '2026-01-01T00:00:00.000Z';
+
+  // Same shape formatPost produces, so every later build step (routes.tsx
+  // getStaticPaths, inject-seo, generate-sitemap) reads these exactly as it
+  // reads real posts.
   const fallbackPosts = [
     {
       id: 'sample-1',
       title: 'Getting Started with AI',
       slug: 'getting-started-with-ai',
       excerpt: 'An introduction to artificial intelligence and its applications in modern development.',
+      content: '# Getting Started with AI\n\nThis is a sample post used when Notion credentials are absent.\n\n',
       publishedDate: '2024-01-15',
-      content: '<h1>Getting Started with AI</h1><p>This is a sample blog post...</p>',
       tags: ['AI', 'Machine Learning'],
-      lastEditedTime: new Date().toISOString()
+      status: 'Published',
+      isPublic: true,
+      coverImage: '',
+      last_edited_time: FALLBACK_TIME,
     },
     {
-      id: 'sample-2', 
+      id: 'sample-2',
       title: 'Building Modern Web Applications',
       slug: 'building-modern-web-applications',
       excerpt: 'Learn how to build scalable and performant web applications using modern technologies.',
+      content: '# Building Modern Web Applications\n\nThis is a sample post used when Notion credentials are absent.\n\n',
       publishedDate: '2024-01-20',
-      content: '<h1>Building Modern Web Applications</h1><p>This is another sample blog post...</p>',
       tags: ['Web Development', 'React'],
-      lastEditedTime: new Date().toISOString()
-    }
+      status: 'Published',
+      isPublic: true,
+      coverImage: '',
+      last_edited_time: FALLBACK_TIME,
+    },
   ];
 
-  // Ensure output directory exists
-  const outputDir = `${__dirname}/../src/data`;
-  mkdirSync(outputDir, { recursive: true });
-  
-  // Write fallback data
-  writeFileSync(`${outputDir}/posts.json`, JSON.stringify(fallbackPosts, null, 2));
-  writeFileSync(`${outputDir}/posts-metadata.json`, JSON.stringify(
-    fallbackPosts.map(({ id, title, slug, excerpt, publishedDate, lastEditedTime, tags }) => 
-      ({ id, title, slug, excerpt, publishedDate, lastEditedTime, tags })
-    ), null, 2
-  ));
-  
-  console.log('✅ Created fallback static content for development');
-  process.exit(0);
+  // public/static-data, NOT src/data. The rest of the build reads from
+  // public/static-data; writing anywhere else left inject-seo to die on a
+  // missing posts.json, which made the build impossible without credentials.
+  const staticDir = './public/static-data';
+  mkdirSync(staticDir, { recursive: true });
+
+  writeFileSync(`${staticDir}/posts.json`, JSON.stringify(fallbackPosts, null, 2));
+
+  fallbackPosts.forEach((post) => {
+    writeFileSync(`${staticDir}/post-${post.slug}.json`, JSON.stringify(post, null, 2));
+  });
+
+  writeFileSync(
+    `${staticDir}/metadata.json`,
+    JSON.stringify(
+      fallbackPosts.map(({ id, slug, last_edited_time }) => ({ id, slug, last_edited_time })),
+      null,
+      2,
+    ),
+  );
+
+  console.log(`\u2705 Created ${fallbackPosts.length} fallback posts in ${staticDir}/`);
 }
 
 // Dynamic import for Notion client
@@ -412,7 +437,20 @@ async function fetchAllPosts() {
 
 // Run if called directly
 if (import.meta.url === `file://${process.argv[1]}`) {
-  fetchAllPosts();
+  if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
+    writeFallbackContent();
+  } else {
+    fetchAllPosts();
+  }
 }
 
-export { fetchAllPosts };
+// Pure helpers are exported for unit tests; fetchAllPosts is the entry point.
+export {
+  fetchAllPosts,
+  tableToMarkdown,
+  blockToMarkdown,
+  slugifyTitle,
+  getPageSlug,
+  richTextToMarkdown,
+  getPlainText,
+};

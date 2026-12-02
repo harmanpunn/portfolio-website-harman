@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, '../dist');
 
 // Escape text for interpolation into HTML (attribute values and element text).
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -22,24 +22,9 @@ function escapeHtml(value) {
 // `>` closed the attribute early and spilled the rest of the sentence into
 // the page body. A replacement function receives the text verbatim.
 
-/**
- * Inject proper SEO meta tags into generated HTML files
- */
-async function injectSEOTags() {
-  console.log('🔧 Starting SEO tag injection...');
-  
-  try {
-    // Load blog post data
-    const postsPath = path.join(__dirname, '../public/static-data/posts.json');
-    const posts = JSON.parse(await fs.readFile(postsPath, 'utf-8'));
-    
-    // Process each blog post HTML file
-    for (const post of posts) {
-      const htmlPath = path.join(distDir, 'blog', post.slug, 'index.html');
-      
-      try {
-        let html = await fs.readFile(htmlPath, 'utf-8');
-        
+// The per-post HTML transform, separated from file IO so it can be unit
+// tested. Returns the rewritten HTML; never mutates its arguments.
+export function injectPostTags(html, post) {
         // Generate blog post specific SEO tags
         const blogTitle = `${post.title} | Harmanpreet Singh`;
         const blogDescription = post.excerpt;
@@ -143,8 +128,13 @@ async function injectSEOTags() {
         );
         
         // Replace or add JSON-LD structured data for the article
+        // JSON.stringify does not escape < or >, so a title or description
+        // containing "</script>" would close this script element and inject
+        // arbitrary markup into the page. \u003c is a valid JSON escape that
+        // parses back to "<", so the data is unchanged but the raw text can
+        // never contain a closing tag.
         const jsonLdScript = `<script type="application/ld+json">
-${JSON.stringify(articleJsonLd, null, 2)}
+${JSON.stringify(articleJsonLd, null, 2).replace(/</g, '\\u003c')}
     </script>`;
         
         // Find and replace the existing JSON-LD script
@@ -153,6 +143,29 @@ ${JSON.stringify(articleJsonLd, null, 2)}
           () => jsonLdScript
         );
         
+  return html;
+}
+
+/**
+ * Inject proper SEO meta tags into generated HTML files
+ */
+async function injectSEOTags() {
+  console.log('🔧 Starting SEO tag injection...');
+  
+  try {
+    // Load blog post data
+    const postsPath = path.join(__dirname, '../public/static-data/posts.json');
+    const posts = JSON.parse(await fs.readFile(postsPath, 'utf-8'));
+    
+    // Process each blog post HTML file
+    for (const post of posts) {
+      const htmlPath = path.join(distDir, 'blog', post.slug, 'index.html');
+      
+      try {
+        let html = await fs.readFile(htmlPath, 'utf-8');
+        
+        html = injectPostTags(html, post);
+
         // Write updated HTML
         await fs.writeFile(htmlPath, html, 'utf-8');
         console.log(`✅ Updated SEO tags for: ${post.title}`);
@@ -170,5 +183,8 @@ ${JSON.stringify(articleJsonLd, null, 2)}
   }
 }
 
-// Run the script
-injectSEOTags();
+// Run only when invoked directly (npm run inject-seo), so tests can import
+// the helpers without triggering a build step.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  injectSEOTags();
+}
