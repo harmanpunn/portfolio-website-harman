@@ -1,0 +1,50 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency audit and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # HARD GATE. Mirrors the `audit:ci` step inside the build command, so a
+      # critical vulnerability in anything that ships fails here as well as in
+      # the Vercel build. --omit=dev because devDependencies (the Vercel CLI
+      # and its tree) do not reach visitors.
+      - name: Block on critical production vulnerabilities
+        run: npm audit --omit=dev --audit-level=critical
+
+      # No secret should ever be committed. This guards the specific mistake of
+      # an .env file losing its .gitignore entry.
+      - name: Ensure no env files are tracked
+        run: |
+          if git ls-files | grep -E '^\.env(\.|$)'; then
+            echo "::error::An .env file is tracked in git"
+            exit 1
+          fi
+          echo "No .env files tracked."
+
+      - name: Lint
+        run: npm run lint
+
+      # Visibility only: high and moderate findings are reported but do not
+      # block, so the gate stays credible instead of being routinely bypassed.
+      - name: Report all remaining vulnerabilities (non-blocking)
+        if: always()
+        run: npm audit || true

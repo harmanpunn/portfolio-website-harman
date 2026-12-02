@@ -10,6 +10,9 @@ const Contact = () => {
     email: '',
     subject: '',
     message: '',
+    // Honeypot. Hidden from people, so a non-empty value means a bot;
+    // the API drops those submissions.
+    website: '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -43,7 +46,7 @@ const Contact = () => {
 
       if (response.ok) {
         setIsSubmitted(true);
-        setFormState({ name: '', email: '', subject: '', message: '' });
+        setFormState({ name: '', email: '', subject: '', message: '', website: '' });
         toast({
           title: 'Message sent.',
           description: data.message || "I'll get back to you soon.",
@@ -158,6 +161,19 @@ const Contact = () => {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="flex flex-col flex-grow gap-4">
+                {/* Honeypot: off-screen and skipped by keyboard and screen
+                    readers, so only bots fill it in. */}
+                <input
+                  type="text"
+                  id="website"
+                  name="website"
+                  value={formState.website}
+                  onChange={handleChange}
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  className="absolute -left-[9999px] h-0 w-0 opacity-0"
+                />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
                     id="name"
