@@ -94,7 +94,7 @@ jobs:
       # run` starts neither. They remain real for anyone running `vitest --ui`
       # locally. The non-blocking `npm audit` step in the security job still
       # reports them. Revisit when Vite is upgraded past 5.
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: critical
           fail-on-scopes: runtime
